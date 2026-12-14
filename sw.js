@@ -1,5 +1,5 @@
 // Minimal, safe SW: cache only same-origin shell; NEVER intercept CDNs
-const CACHE = "paint-app-v4";
+const CACHE = "paint-app-v5";
 const SHELL = ["index.html", "manifest.webmanifest"];
 
 self.addEventListener("install", (event) => {
