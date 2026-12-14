@@ -864,23 +864,6 @@
         cursor: pointer;
       }
 
-      /* Subtle floating toast */
-      .toast {
-        position: fixed;
-        top: max(68px, calc(env(safe-area-inset-top, 14px) + 52px));
-        left: 50%;
-        transform: translateX(-50%);
-        background: rgba(28, 28, 30, 0.86);
-        color: #ffffff;
-        font-size: 13px;
-        font-weight: 500;
-        padding: 7px 14px;
-        border-radius: 999px;
-        z-index: 30;
-        pointer-events: none;
-        box-shadow: 0 4px 16px rgba(0, 0, 0, 0.16);
-      }
-
       /* One-time iOS Motion Permission Pill (disappears after tap) */
       .motion-prompt-btn {
         position: absolute;
@@ -1129,7 +1112,6 @@
         const [isDrawing, setIsDrawing] = useState(false);
         const [dockMinimized, setDockMinimized] = useState(false);
         const [hasBgPhoto, setHasBgPhoto] = useState(false);
-        const [toastMsg, setToastMsg] = useState("");
         const [statusMsg, setStatusMsg] = useState("");
         const [motionStatus, setMotionStatus] = useState("unknown"); // unknown | prompt | granted | denied | auto
         const [showMotionPrompt, setShowMotionPrompt] = useState(false);
@@ -1139,17 +1121,9 @@
         const doneSingleTimerRef = useRef(null);
         const plusTapTimesRef = useRef([]);
         const plusSingleTimerRef = useRef(null);
-        const toastTimerRef = useRef(null);
 
         const currentToolMeta = TOOLS.find((t) => t.id === activeTool) || TOOLS[0];
         const currentSize = toolSizes[activeTool] ?? currentToolMeta.defaultSize;
-
-        const showToast = useCallback((msg) => {
-          setToastMsg(msg);
-          setStatusMsg(msg);
-          if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-          toastTimerRef.current = setTimeout(() => setToastMsg(""), 1800);
-        }, []);
 
         // Persist settings
         useEffect(() => {
@@ -1279,12 +1253,12 @@
               bgImageRef.current = img;
               setHasBgPhoto(true);
               drawBgImage();
-              showToast("Photo background set");
+              setStatusMsg("Photo background set");
             };
             img.src = reader.result;
           };
           reader.readAsDataURL(file);
-        }, [drawBgImage, showToast]);
+        }, [drawBgImage]);
 
         useEffect(() => {
           sizeStage();
@@ -1407,7 +1381,7 @@
             const granted = res === "granted";
             setMotionStatus(granted ? "granted" : "denied");
             setSettings((s) => ({ ...s, shakeEnabled: granted }));
-            showToast(granted ? "Shake to erase enabled" : "Motion access denied");
+            setStatusMsg(granted ? "Shake to erase enabled" : "Motion access denied");
           } catch {
             setMotionStatus("denied");
             setSettings((s) => ({ ...s, shakeEnabled: false }));
@@ -1422,8 +1396,8 @@
           if (!ctx || !canvas) return;
           ctx.clearRect(0, 0, canvas.clientWidth, canvas.clientHeight);
           if (recordUndo) pushHistory();
-          showToast("Canvas cleared");
-        }, [pushHistory, showToast]);
+          setStatusMsg("Canvas cleared");
+        }, [pushHistory]);
 
         useEffect(() => {
           if (!settings.shakeEnabled) return;
@@ -1603,8 +1577,8 @@
           a.href = url;
           a.download = "canvas.png";
           a.click();
-          showToast("Saved canvas.png");
-        }, [showToast]);
+          setStatusMsg("Saved canvas.png");
+        }, []);
 
         // ------ Photo Picker & Background Removal ------
         const triggerPhotoPicker = () => {
@@ -1622,7 +1596,7 @@
           bgImageRef.current = null;
           setHasBgPhoto(false);
           drawBgImage();
-          showToast("Background photo removed");
+          setStatusMsg("Background photo removed");
         };
 
         // ------ Tool selection (tap active tool again to open Size popover) ------
@@ -1722,8 +1696,6 @@
 
             {/* Live region outside toolbars for assistive status announcements */}
             <p role="status" className="sr-only" aria-live="polite">{statusMsg}</p>
-
-            {toastMsg && <div className="toast" aria-hidden="true">{toastMsg}</div>}
 
             {/* Floating HUD Overlay */}
             <div
