@@ -1,0 +1,2152 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <!-- PWA essentials (RELATIVE paths so subfolders work) -->
+    <link rel="manifest" href="manifest.webmanifest" />
+    <meta name="theme-color" content="#ffffff" />
+    <!-- iOS/Android install / standalone tweaks -->
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no"
+    />
+    <title>Canvas Paint</title>
+
+    <!-- React + ReactDOM from CDN -->
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <!-- Babel (dev only) — safe to ignore the console warning locally -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+    <style>
+      :root {
+        --apple-blue: #007aff;
+        --apple-blue-hover: #0066d6;
+        --ink: #1c1c1e;
+        --muted: #6e6e73;
+        --surface: rgba(255, 255, 255, 0.88);
+        --surface-solid: #ffffff;
+        --border: rgba(0, 0, 0, 0.08);
+        --shadow-sm: 0 2px 12px rgba(0, 0, 0, 0.08);
+        --shadow-lg: 0 8px 30px rgba(0, 0, 0, 0.12);
+        --focus-ring: #007aff;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        margin: 0;
+        height: 100dvh;
+        background: #ffffff;
+        color: var(--ink);
+        font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+        overscroll-behavior: none;
+        -webkit-user-select: none;
+        user-select: none;
+        -webkit-touch-callout: none;
+      }
+
+      #root {
+        height: 100%;
+      }
+
+      .sr-only {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        padding: 0;
+        margin: -1px;
+        overflow: hidden;
+        clip: rect(0, 0, 0, 0);
+        white-space: nowrap;
+        border: 0;
+      }
+
+      /* Full-bleed drawable stage */
+      .stage {
+        position: relative;
+        width: 100vw;
+        height: 100dvh;
+        background: #ffffff;
+        overflow: hidden;
+      }
+
+      canvas {
+        position: absolute;
+        inset: 0;
+        touch-action: none;
+        background: transparent;
+      }
+
+      #bgCanvas {
+        background: #ffffff;
+        z-index: 1;
+      }
+
+      #drawCanvas {
+        z-index: 2;
+      }
+
+      #strokeCanvas {
+        z-index: 3;
+        pointer-events: none;
+      }
+
+      /* Floating HUD layer: allows drawing anywhere while keeping buttons accessible */
+      .hud-layer {
+        position: absolute;
+        inset: 0;
+        z-index: 10;
+        pointer-events: none;
+      }
+
+      .hud-control {
+        pointer-events: auto;
+      }
+
+      .hud-layer.is-drawing .hud-control {
+        pointer-events: none;
+      }
+
+      @media (prefers-reduced-motion: no-preference) {
+        .hud-control {
+          transition: opacity 0.18s ease, transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+        }
+      }
+
+      .hud-layer.is-drawing.fade-while-drawing .hud-control {
+        opacity: 0.35;
+      }
+
+      /* Shared button reset */
+      button {
+        font: inherit;
+        color: inherit;
+        -webkit-tap-highlight-color: transparent;
+      }
+
+      button:focus-visible,
+      input:focus-visible,
+      select:focus-visible {
+        outline: 2px solid var(--focus-ring);
+        outline-offset: 3px;
+      }
+
+      /* Top-Left Blue Done / Save Button */
+      .done-btn {
+        position: absolute;
+        top: max(14px, env(safe-area-inset-top, 14px));
+        left: max(16px, env(safe-area-inset-left, 16px));
+        min-inline-size: 42px;
+        min-block-size: 42px;
+        width: 42px;
+        height: 42px;
+        border-radius: 50%;
+        border: 0;
+        background: var(--apple-blue);
+        color: #ffffff;
+        display: grid;
+        place-items: center;
+        cursor: pointer;
+        box-shadow: 0 3px 12px rgba(0, 122, 255, 0.32);
+      }
+
+      @media (hover: hover) {
+        .done-btn:hover {
+          background: var(--apple-blue-hover);
+        }
+      }
+
+      .done-btn:active {
+        transform: scale(0.94);
+      }
+
+      /* Top-Right Controls: Undo/Redo Pill + Clear (X) */
+      .top-right-bar {
+        position: absolute;
+        top: max(14px, env(safe-area-inset-top, 14px));
+        right: max(16px, env(safe-area-inset-right, 16px));
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+
+      .glass-pill {
+        background: var(--surface);
+        -webkit-backdrop-filter: saturate(180%) blur(20px);
+        backdrop-filter: saturate(180%) blur(20px);
+        border: 1px solid var(--border);
+        box-shadow: var(--shadow-sm);
+      }
+
+      .history-group {
+        display: flex;
+        align-items: center;
+        height: 42px;
+        padding: 0 4px;
+        border-radius: 999px;
+        gap: 2px;
+      }
+
+      .icon-btn {
+        min-inline-size: 36px;
+        min-block-size: 36px;
+        width: 38px;
+        height: 36px;
+        border: 0;
+        border-radius: 999px;
+        background: transparent;
+        color: var(--ink);
+        display: grid;
+        place-items: center;
+        cursor: pointer;
+      }
+
+      .icon-btn[aria-disabled="true"] {
+        color: rgba(60, 60, 67, 0.28);
+        cursor: default;
+      }
+
+      @media (hover: hover) {
+        .icon-btn:not([aria-disabled="true"]):hover {
+          background: rgba(0, 0, 0, 0.05);
+        }
+      }
+
+      .icon-btn:not([aria-disabled="true"]):active {
+        transform: scale(0.92);
+      }
+
+      .clear-btn {
+        min-inline-size: 42px;
+        min-block-size: 42px;
+        width: 42px;
+        height: 42px;
+        border-radius: 50%;
+        display: grid;
+        place-items: center;
+        cursor: pointer;
+        color: var(--ink);
+      }
+
+      @media (hover: hover) {
+        .clear-btn:hover {
+          background: rgba(255, 255, 255, 0.96);
+        }
+      }
+
+      .clear-btn:active {
+        transform: scale(0.92);
+      }
+
+      /* Bottom-Center Apple PencilKit Dock */
+      .dock-wrap {
+        position: absolute;
+        left: 50%;
+        bottom: max(16px, env(safe-area-inset-bottom, 16px));
+        transform: translateX(-50%);
+        max-width: calc(100vw - 24px);
+      }
+
+      .tool-dock {
+        position: relative;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        border-radius: 34px;
+        padding: 7px 14px 0;
+        background: rgba(255, 255, 255, 0.92);
+        -webkit-backdrop-filter: saturate(180%) blur(24px);
+        backdrop-filter: saturate(180%) blur(24px);
+        border: 1px solid rgba(0, 0, 0, 0.07);
+        box-shadow: var(--shadow-lg);
+      }
+
+      .dock-grabber {
+        border: 0;
+        background: transparent;
+        padding: 2px 18px 6px;
+        cursor: pointer;
+        display: grid;
+        place-items: center;
+        border-radius: 999px;
+      }
+
+      .dock-grabber-bar {
+        width: 28px;
+        height: 3.5px;
+        border-radius: 999px;
+        background: rgba(60, 60, 67, 0.22);
+      }
+
+      .dock-row {
+        display: flex;
+        align-items: flex-end;
+        gap: 6px;
+        overflow: hidden;
+        padding: 6px 2px 0;
+      }
+
+      .tools-group {
+        display: flex;
+        align-items: flex-end;
+        gap: 4px;
+      }
+
+      .tool-btn {
+        position: relative;
+        min-inline-size: 40px;
+        min-block-size: 56px;
+        width: 42px;
+        height: 58px;
+        padding: 0;
+        border: 0;
+        background: transparent;
+        cursor: pointer;
+        display: flex;
+        align-items: flex-end;
+        justify-content: center;
+        transform: translateY(7px);
+      }
+
+      @media (prefers-reduced-motion: no-preference) {
+        .tool-btn {
+          transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+        }
+      }
+
+      .tool-btn[aria-pressed="true"] {
+        transform: translateY(-2px);
+      }
+
+      @media (hover: hover) {
+        .tool-btn[aria-pressed="false"]:hover {
+          transform: translateY(3px);
+        }
+      }
+
+      .tool-btn svg {
+        width: 34px;
+        height: 56px;
+        display: block;
+        filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.12));
+      }
+
+      .dock-actions {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 0 2px 14px 8px;
+      }
+
+      /* Rainbow Color Ring Button */
+      .color-btn {
+        min-inline-size: 32px;
+        min-block-size: 32px;
+        width: 32px;
+        height: 32px;
+        padding: 3px;
+        border-radius: 50%;
+        border: 0;
+        cursor: pointer;
+        background: conic-gradient(
+          from 0deg,
+          #ff3b30,
+          #ff9500,
+          #ffcc00,
+          #34c759,
+          #00c7be,
+          #007aff,
+          #5856d6,
+          #af52de,
+          #ff2d55,
+          #ff3b30
+        );
+        display: grid;
+        place-items: center;
+        box-shadow: 0 1px 4px rgba(0, 0, 0, 0.14);
+      }
+
+      .color-btn-inner {
+        width: 100%;
+        height: 100%;
+        border-radius: 50%;
+        border: 2.5px solid #ffffff;
+        box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08);
+        pointer-events: none;
+      }
+
+      /* Plus (+) Circle Button */
+      .plus-btn {
+        min-inline-size: 32px;
+        min-block-size: 32px;
+        width: 32px;
+        height: 32px;
+        border-radius: 50%;
+        border: 0;
+        background: rgba(120, 120, 128, 0.14);
+        color: var(--ink);
+        display: grid;
+        place-items: center;
+        cursor: pointer;
+      }
+
+      @media (hover: hover) {
+        .plus-btn:hover {
+          background: rgba(120, 120, 128, 0.22);
+        }
+      }
+
+      .plus-btn:active,
+      .color-btn:active {
+        transform: scale(0.92);
+      }
+
+      /* Minimized Dock Pill (lets user draw even at bottom-center) */
+      .dock-minimized-btn {
+        height: 40px;
+        padding: 0 16px;
+        border-radius: 999px;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 13px;
+        font-weight: 500;
+        cursor: pointer;
+      }
+
+      .dock-minimized-dot {
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        border: 1px solid rgba(0, 0, 0, 0.15);
+      }
+
+      /* Popovers (Color, Size, + Menu) */
+      .anchored-popover {
+        border: 1px solid var(--border);
+        border-radius: 20px;
+        background: rgba(255, 255, 255, 0.96);
+        -webkit-backdrop-filter: saturate(180%) blur(24px);
+        backdrop-filter: saturate(180%) blur(24px);
+        box-shadow: var(--shadow-lg);
+        padding: 14px;
+        color: var(--ink);
+        max-width: min(320px, calc(100vw - 24px));
+      }
+
+      .anchored-popover:not(:popover-open) {
+        display: none;
+      }
+
+      /* Anchor positioning when supported; bottom-docked fallback otherwise */
+      #color-trigger {
+        anchor-name: --color-trigger;
+      }
+
+      #plus-trigger {
+        anchor-name: --plus-trigger;
+      }
+
+      #size-anchor {
+        anchor-name: --size-anchor;
+      }
+
+      @supports (position-area: block-start) {
+        #color-popover {
+          position-anchor: --color-trigger;
+          inset: auto;
+          margin: 0 0 12px 0;
+          position-area: block-start;
+          position-try-fallbacks: flip-inline, flip-block;
+        }
+
+        #plus-popover {
+          position-anchor: --plus-trigger;
+          inset: auto;
+          margin: 0 0 12px 0;
+          position-area: block-start span-inline-start;
+          position-try-fallbacks: flip-inline, flip-block;
+        }
+
+        #size-popover {
+          position-anchor: --size-anchor;
+          inset: auto;
+          margin: 0 0 12px 0;
+          position-area: block-start;
+          position-try-fallbacks: flip-inline, flip-block;
+        }
+      }
+
+      @supports not (position-area: block-start) {
+        .anchored-popover {
+          position: fixed;
+          left: 50%;
+          bottom: calc(max(16px, env(safe-area-inset-bottom, 16px)) + 86px);
+          transform: translateX(-50%);
+          inset: auto auto calc(max(16px, env(safe-area-inset-bottom, 16px)) + 86px) 50%;
+          margin: 0;
+        }
+      }
+
+      .popover-title {
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--muted);
+        margin: 0 0 10px;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+      }
+
+      .swatch-grid {
+        display: grid;
+        grid-template-columns: repeat(6, 34px);
+        gap: 10px;
+        justify-content: center;
+      }
+
+      .swatch-btn {
+        width: 34px;
+        height: 34px;
+        border-radius: 50%;
+        border: 1px solid rgba(0, 0, 0, 0.14);
+        cursor: pointer;
+        padding: 0;
+      }
+
+      .swatch-btn[aria-pressed="true"] {
+        outline: 2.5px solid var(--apple-blue);
+        outline-offset: 2px;
+      }
+
+      .custom-color-label {
+        width: 34px;
+        height: 34px;
+        border-radius: 50%;
+        background: conic-gradient(red, yellow, lime, aqua, blue, magenta, red);
+        border: 1px solid rgba(0, 0, 0, 0.14);
+        display: grid;
+        place-items: center;
+        cursor: pointer;
+        overflow: hidden;
+        position: relative;
+      }
+
+      .custom-color-label input[type="color"] {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        opacity: 0;
+        cursor: pointer;
+        border: 0;
+        padding: 0;
+      }
+
+      /* Size Popover */
+      .size-dots {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        margin-bottom: 10px;
+      }
+
+      .size-dot-btn {
+        width: 38px;
+        height: 38px;
+        border-radius: 50%;
+        border: 1px solid transparent;
+        background: rgba(120, 120, 128, 0.08);
+        display: grid;
+        place-items: center;
+        cursor: pointer;
+        padding: 0;
+      }
+
+      .size-dot-btn[aria-pressed="true"] {
+        background: rgba(0, 122, 255, 0.12);
+        border-color: rgba(0, 122, 255, 0.45);
+      }
+
+      .size-dot-circle {
+        border-radius: 50%;
+        background: var(--ink);
+      }
+
+      /* Plus Action Menu Popover */
+      .menu-list {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        min-width: 210px;
+      }
+
+      .menu-item {
+        width: 100%;
+        border: 0;
+        background: transparent;
+        border-radius: 12px;
+        padding: 10px 12px;
+        font-size: 15px;
+        text-align: left;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        cursor: pointer;
+      }
+
+      .menu-item[aria-disabled="true"] {
+        opacity: 0.4;
+        cursor: default;
+      }
+
+      @media (hover: hover) {
+        .menu-item:not([aria-disabled="true"]):hover {
+          background: rgba(0, 0, 0, 0.05);
+        }
+      }
+
+      .menu-item.danger {
+        color: #ff3b30;
+      }
+
+      /* Accessible Range Slider (Modern Web Guidance) */
+      input[type="range"].apple-slider {
+        --slider-track-size: 0.375rem;
+        --slider-thumb-size: 1.25rem;
+        --slider-track-radius: 999px;
+        --slider-thumb-radius: 50%;
+        --slider-track-color: #d1d1d6;
+        --slider-fill-color: #007aff;
+        --slider-thumb-color: #ffffff;
+        --slider-direction: to right;
+
+        --attr-min: 2;
+        --attr-max: 50;
+        --control-value: 10;
+        --slider-progress: calc(
+          progress(var(--control-value), var(--attr-min), var(--attr-max)) * 100%
+        );
+
+        appearance: none;
+        -webkit-appearance: none;
+        inline-size: 100%;
+        block-size: 2.25rem;
+        margin: 0;
+        padding: 0;
+        border: 0;
+        background: transparent;
+        cursor: pointer;
+      }
+
+      @supports not (opacity: progress(1, 0, 100)) {
+        input[type="range"].apple-slider {
+          --slider-progress: calc(
+            (var(--control-value) - var(--attr-min)) /
+            (var(--attr-max) - var(--attr-min)) * 100%
+          );
+        }
+      }
+
+      input[type="range"].apple-slider::-webkit-slider-runnable-track {
+        block-size: var(--slider-track-size);
+        border: 0;
+        border-radius: var(--slider-track-radius);
+        background: linear-gradient(
+          var(--slider-direction),
+          var(--slider-fill-color) var(--slider-progress),
+          var(--slider-track-color) var(--slider-progress)
+        );
+      }
+
+      input[type="range"].apple-slider::-webkit-slider-thumb {
+        -webkit-appearance: none;
+        appearance: none;
+        inline-size: var(--slider-thumb-size);
+        block-size: var(--slider-thumb-size);
+        margin-block-start: calc((var(--slider-track-size) - var(--slider-thumb-size)) / 2);
+        border: 0.5px solid rgba(0, 0, 0, 0.12);
+        border-radius: var(--slider-thumb-radius);
+        background: var(--slider-thumb-color);
+        box-shadow: 0 2px 6px rgba(0, 0, 0, 0.22);
+      }
+
+      input[type="range"].apple-slider::-moz-range-track {
+        block-size: var(--slider-track-size);
+        border: 0;
+        border-radius: var(--slider-track-radius);
+        background: var(--slider-track-color);
+      }
+
+      input[type="range"].apple-slider::-moz-range-progress {
+        block-size: var(--slider-track-size);
+        border-radius: var(--slider-track-radius);
+        background: var(--slider-fill-color);
+      }
+
+      input[type="range"].apple-slider::-moz-range-thumb {
+        inline-size: var(--slider-thumb-size);
+        block-size: var(--slider-thumb-size);
+        border: 0.5px solid rgba(0, 0, 0, 0.12);
+        border-radius: var(--slider-thumb-radius);
+        background: var(--slider-thumb-color);
+        box-shadow: 0 2px 6px rgba(0, 0, 0, 0.22);
+      }
+
+      /* Hidden Settings Native Modal Dialog */
+      dialog#settings-dialog {
+        width: min(440px, calc(100vw - 24px));
+        max-height: min(86dvh, 720px);
+        padding: 0;
+        border: 1px solid rgba(0, 0, 0, 0.08);
+        border-radius: 24px;
+        background: #f2f2f7;
+        color: var(--ink);
+        box-shadow: 0 24px 60px rgba(0, 0, 0, 0.24);
+        overflow: hidden;
+      }
+
+      dialog#settings-dialog[open] {
+        display: flex;
+        flex-direction: column;
+      }
+
+      dialog#settings-dialog:modal {
+        overscroll-behavior: contain;
+      }
+
+      dialog#settings-dialog::backdrop {
+        overflow: hidden;
+        overscroll-behavior: contain;
+        background-color: rgba(0, 0, 0, 0.32);
+        -webkit-backdrop-filter: blur(4px);
+        backdrop-filter: blur(4px);
+      }
+
+      .settings-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 16px 18px 12px;
+        background: rgba(255, 255, 255, 0.85);
+        border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+      }
+
+      .settings-header h1 {
+        margin: 0;
+        font-size: 18px;
+        font-weight: 700;
+        letter-spacing: -0.01em;
+      }
+
+      .settings-close-btn {
+        border: 0;
+        background: var(--apple-blue);
+        color: #ffffff;
+        font-weight: 600;
+        font-size: 14px;
+        padding: 7px 14px;
+        border-radius: 999px;
+        cursor: pointer;
+      }
+
+      .settings-body {
+        padding: 14px;
+        overflow-y: auto;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+
+      .settings-group-title {
+        font-size: 12px;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        color: var(--muted);
+        margin: 0 0 5px 10px;
+      }
+
+      .settings-card {
+        background: #ffffff;
+        border-radius: 16px;
+        overflow: hidden;
+        border: 1px solid rgba(0, 0, 0, 0.04);
+      }
+
+      .settings-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 10px 14px;
+        font-size: 15px;
+        border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+      }
+
+      .settings-row:last-child {
+        border-bottom: 0;
+      }
+
+      .settings-row-stack {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        padding: 12px 14px;
+        border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+      }
+
+      .settings-row-stack:last-child {
+        border-bottom: 0;
+      }
+
+      .settings-sub {
+        font-size: 12px;
+        color: var(--muted);
+        line-height: 1.35;
+      }
+
+      .settings-btn-row {
+        display: flex;
+        gap: 8px;
+        flex-wrap: wrap;
+        padding: 12px 14px;
+      }
+
+      .settings-pill-btn {
+        border: 1px solid rgba(0, 0, 0, 0.1);
+        background: #f5f5f7;
+        color: var(--ink);
+        border-radius: 10px;
+        padding: 8px 12px;
+        font-size: 14px;
+        font-weight: 500;
+        cursor: pointer;
+      }
+
+      .settings-pill-btn.primary {
+        background: var(--apple-blue);
+        border-color: var(--apple-blue);
+        color: #ffffff;
+      }
+
+      .settings-pill-btn.danger {
+        color: #ff3b30;
+      }
+
+      .settings-pill-btn:disabled {
+        opacity: 0.45;
+        cursor: default;
+      }
+
+      select.settings-select {
+        border: 1px solid rgba(0, 0, 0, 0.12);
+        background: #f5f5f7;
+        color: var(--ink);
+        border-radius: 10px;
+        padding: 6px 10px;
+        font-size: 14px;
+      }
+
+      input[type="checkbox"][switch] {
+        accent-color: var(--apple-blue);
+        width: 42px;
+        height: 24px;
+        margin: 0;
+        cursor: pointer;
+      }
+
+      /* Subtle floating toast */
+      .toast {
+        position: fixed;
+        top: max(68px, calc(env(safe-area-inset-top, 14px) + 52px));
+        left: 50%;
+        transform: translateX(-50%);
+        background: rgba(28, 28, 30, 0.86);
+        color: #ffffff;
+        font-size: 13px;
+        font-weight: 500;
+        padding: 7px 14px;
+        border-radius: 999px;
+        z-index: 30;
+        pointer-events: none;
+        box-shadow: 0 4px 16px rgba(0, 0, 0, 0.16);
+      }
+
+      /* Visually-hidden (not display:none) for iOS picker gesture */
+      #photoPicker {
+        position: absolute;
+        left: -9999px;
+        top: -9999px;
+        width: 0;
+        height: 0;
+        opacity: 0;
+      }
+
+      @media (max-width: 430px) {
+        .tool-dock {
+          padding: 6px 10px 0;
+        }
+        .tool-btn {
+          min-inline-size: 36px;
+          width: 36px;
+        }
+        .dock-actions {
+          gap: 7px;
+          padding-left: 4px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <input id="photoPicker" type="file" accept="image/*" />
+
+    <script type="text/babel">
+      const { useState, useRef, useEffect, useCallback } = React;
+
+      const COLORS = [
+        "#000000", "#ffffff", "#ff3b30", "#ff9500", "#ffcc00", "#34c759",
+        "#1e90ff", "#5856d6", "#af52de", "#fd79a8", "#16a085", "#8e8e93"
+      ];
+
+      const SIZE_PRESETS = [3, 6, 12, 22, 36];
+      const MAX_HISTORY = 25;
+      const SETTINGS_KEY = "mda_canvas_settings_v1";
+
+      const DEFAULT_SETTINGS = {
+        shakeEnabled: true,
+        shakeThreshold: 23,
+        bgFitMode: "cover", // "cover" | "contain"
+        doneAction: "save", // "save" | "save_clear" | "none"
+        doubleTapEraserPhoto: true,
+        fadeControlsWhileDrawing: true,
+      };
+
+      const TOOLS = [
+        { id: "pen", label: "Pen", defaultSize: 6, alpha: 1, min: 2, max: 50 },
+        { id: "fineliner", label: "Fine Pen", defaultSize: 3, alpha: 1, min: 1, max: 30 },
+        { id: "marker", label: "Highlighter", defaultSize: 22, alpha: 0.36, min: 8, max: 56 },
+        { id: "eraser", label: "Eraser", defaultSize: 18, alpha: 1, min: 4, max: 60 },
+        { id: "pencil", label: "Pencil", defaultSize: 4, alpha: 0.78, min: 1, max: 24 },
+      ];
+
+      function loadSavedSettings() {
+        try {
+          const raw = localStorage.getItem(SETTINGS_KEY);
+          if (!raw) return DEFAULT_SETTINGS;
+          return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+        } catch {
+          return DEFAULT_SETTINGS;
+        }
+      }
+
+      /* Apple PencilKit-style SVG Tool Illustrations */
+      function ToolIllustration({ id, color }) {
+        const inkColor = color === "#ffffff" ? "#d1d1d6" : color;
+        switch (id) {
+          case "pen":
+            return (
+              <svg viewBox="0 0 36 58" aria-hidden="true">
+                <defs>
+                  <linearGradient id="penBody" x1="0%" y1="0%" x2="100%" y2="0%">
+                    <stop offset="0%" stopColor="#e5e5ea" />
+                    <stop offset="40%" stopColor="#ffffff" />
+                    <stop offset="100%" stopColor="#d8d8de" />
+                  </linearGradient>
+                </defs>
+                {/* Nib tip */}
+                <path d="M18 4 L21 12 L15 12 Z" fill={inkColor} />
+                {/* Cone */}
+                <path d="M15 12 L21 12 L25 25 L11 25 Z" fill="url(#penBody)" stroke="rgba(0,0,0,0.08)" strokeWidth="0.6" />
+                {/* Barrel */}
+                <rect x="11" y="25" width="14" height="33" fill="url(#penBody)" stroke="rgba(0,0,0,0.08)" strokeWidth="0.6" />
+                {/* Color ring */}
+                <rect x="11" y="28" width="14" height="3.2" fill={inkColor} />
+              </svg>
+            );
+          case "fineliner":
+            return (
+              <svg viewBox="0 0 36 58" aria-hidden="true">
+                <defs>
+                  <linearGradient id="fineBody" x1="0%" y1="0%" x2="100%" y2="0%">
+                    <stop offset="0%" stopColor="#e5e5ea" />
+                    <stop offset="45%" stopColor="#ffffff" />
+                    <stop offset="100%" stopColor="#d8d8de" />
+                  </linearGradient>
+                </defs>
+                {/* Needle nib */}
+                <rect x="16.8" y="6" width="2.4" height="5" rx="1" fill={inkColor} />
+                {/* Stepped metal collar */}
+                <rect x="14.5" y="11" width="7" height="5" rx="1" fill="#d1d1d6" stroke="rgba(0,0,0,0.1)" strokeWidth="0.5" />
+                <path d="M13 16 L23 16 L24.5 24 L11.5 24 Z" fill="url(#fineBody)" stroke="rgba(0,0,0,0.08)" strokeWidth="0.6" />
+                {/* Barrel */}
+                <rect x="11.5" y="24" width="13" height="34" fill="url(#fineBody)" stroke="rgba(0,0,0,0.08)" strokeWidth="0.6" />
+                <rect x="11.5" y="27" width="13" height="2.2" fill={inkColor} />
+                <rect x="11.5" y="32" width="13" height="1.5" fill="rgba(0,0,0,0.22)" />
+              </svg>
+            );
+          case "marker":
+            return (
+              <svg viewBox="0 0 36 58" aria-hidden="true">
+                <defs>
+                  <linearGradient id="markerBody" x1="0%" y1="0%" x2="100%" y2="0%">
+                    <stop offset="0%" stopColor="#e5e5ea" />
+                    <stop offset="42%" stopColor="#ffffff" />
+                    <stop offset="100%" stopColor="#d6d6dc" />
+                  </linearGradient>
+                </defs>
+                {/* Chisel tip */}
+                <path d="M14.5 9 L21.5 5.5 L21.5 14 L14.5 14 Z" fill={inkColor} />
+                {/* Neck */}
+                <rect x="13" y="14" width="10" height="8" rx="1" fill="url(#markerBody)" stroke="rgba(0,0,0,0.08)" strokeWidth="0.6" />
+                {/* Wide barrel */}
+                <path d="M10 24 Q10 21 13 21 L23 21 Q26 21 26 24 L26 58 L10 58 Z" fill="url(#markerBody)" stroke="rgba(0,0,0,0.08)" strokeWidth="0.6" />
+                {/* Color accent band */}
+                <rect x="10" y="27" width="16" height="3.2" fill={inkColor} />
+                <text x="18" y="46" textAnchor="middle" fontSize="6.5" fontWeight="600" fill="#8e8e93">80</text>
+              </svg>
+            );
+          case "eraser":
+            return (
+              <svg viewBox="0 0 36 58" aria-hidden="true">
+                <defs>
+                  <linearGradient id="eraserBody" x1="0%" y1="0%" x2="100%" y2="0%">
+                    <stop offset="0%" stopColor="#e5e5ea" />
+                    <stop offset="45%" stopColor="#ffffff" />
+                    <stop offset="100%" stopColor="#d8d8de" />
+                  </linearGradient>
+                  <linearGradient id="pinkRubber" x1="0%" y1="0%" x2="100%" y2="0%">
+                    <stop offset="0%" stopColor="#e58f88" />
+                    <stop offset="45%" stopColor="#f6b2ac" />
+                    <stop offset="100%" stopColor="#de847d" />
+                  </linearGradient>
+                </defs>
+                {/* Pink rubber tip */}
+                <path d="M11 12 Q11 7 18 7 Q25 7 25 12 L25 22 L11 22 Z" fill="url(#pinkRubber)" />
+                {/* Sleeve */}
+                <rect x="10.5" y="22" width="15" height="36" rx="1" fill="url(#eraserBody)" stroke="rgba(0,0,0,0.08)" strokeWidth="0.6" />
+                <rect x="10.5" y="22" width="15" height="2" fill="rgba(0,0,0,0.07)" />
+              </svg>
+            );
+          case "pencil":
+          default:
+            return (
+              <svg viewBox="0 0 36 58" aria-hidden="true">
+                <defs>
+                  <linearGradient id="pencilBody" x1="0%" y1="0%" x2="100%" y2="0%">
+                    <stop offset="0%" stopColor="#e5e5ea" />
+                    <stop offset="45%" stopColor="#ffffff" />
+                    <stop offset="100%" stopColor="#d4d4da" />
+                  </linearGradient>
+                  <pattern id="pencilStripes" width="5" height="5" patternTransform="rotate(35)" patternUnits="userSpaceOnUse">
+                    <line x1="0" y1="0" x2="0" y2="5" stroke="rgba(0,0,0,0.16)" strokeWidth="1.4" />
+                  </pattern>
+                </defs>
+                {/* Sharpened wood/striped cone */}
+                <path d="M18 5 L25.5 24 L10.5 24 Z" fill="url(#pencilBody)" stroke="rgba(0,0,0,0.08)" strokeWidth="0.6" />
+                <path d="M18 5 L25.5 24 L10.5 24 Z" fill="url(#pencilStripes)" />
+                {/* Graphite tip */}
+                <path d="M18 5 L20.4 11.2 L15.6 11.2 Z" fill={inkColor} />
+                {/* Barrel */}
+                <rect x="10.5" y="24" width="15" height="34" fill="url(#pencilBody)" stroke="rgba(0,0,0,0.08)" strokeWidth="0.6" />
+                <rect x="10.5" y="24" width="15" height="34" fill="url(#pencilStripes)" opacity="0.55" />
+              </svg>
+            );
+        }
+      }
+
+      function CanvasPaintApp() {
+        const bgCanvasRef = useRef(null);
+        const drawCanvasRef = useRef(null);
+        const strokeCanvasRef = useRef(null);
+        const bgCtxRef = useRef(null);
+        const ctxRef = useRef(null);
+        const strokeCtxRef = useRef(null);
+
+        const settingsDialogRef = useRef(null);
+        const colorPopoverRef = useRef(null);
+        const sizePopoverRef = useRef(null);
+        const plusPopoverRef = useRef(null);
+        const historyBarRef = useRef(null);
+        const dockBarRef = useRef(null);
+
+        const drawingRef = useRef(false);
+        const activePointerIdRef = useRef(null);
+        const lastPointRef = useRef({ x: 0, y: 0 });
+        const lastMidRef = useRef({ x: 0, y: 0 });
+        const bgImageRef = useRef(null);
+
+        // Undo / Redo image snapshots
+        const historyRef = useRef([]);
+        const historyIdxRef = useRef(-1);
+        const [canUndo, setCanUndo] = useState(false);
+        const [canRedo, setCanRedo] = useState(false);
+
+        const [settings, setSettings] = useState(loadSavedSettings);
+        const [activeTool, setActiveTool] = useState("pen");
+        const [toolSizes, setToolSizes] = useState({
+          pen: 6,
+          fineliner: 3,
+          marker: 22,
+          eraser: 18,
+          pencil: 4,
+        });
+        const [brushColor, setBrushColor] = useState("#000000");
+        const [isDrawing, setIsDrawing] = useState(false);
+        const [dockMinimized, setDockMinimized] = useState(false);
+        const [hasBgPhoto, setHasBgPhoto] = useState(false);
+        const [toastMsg, setToastMsg] = useState("");
+        const [statusMsg, setStatusMsg] = useState("");
+        const [motionStatus, setMotionStatus] = useState("unknown"); // unknown | granted | denied | auto
+
+        const lastShakeRef = useRef(0);
+        const lastEraserTapRef = useRef(0);
+        const doneTapTimesRef = useRef([]);
+        const doneSingleTimerRef = useRef(null);
+        const toastTimerRef = useRef(null);
+
+        const currentToolMeta = TOOLS.find((t) => t.id === activeTool) || TOOLS[0];
+        const currentSize = toolSizes[activeTool] ?? currentToolMeta.defaultSize;
+
+        const showToast = useCallback((msg) => {
+          setToastMsg(msg);
+          setStatusMsg(msg);
+          if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+          toastTimerRef.current = setTimeout(() => setToastMsg(""), 1800);
+        }, []);
+
+        // Persist settings
+        useEffect(() => {
+          try {
+            localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+          } catch {}
+        }, [settings]);
+
+        const syncHistoryFlags = useCallback(() => {
+          setCanUndo(historyIdxRef.current > 0);
+          setCanRedo(historyIdxRef.current < historyRef.current.length - 1);
+        }, []);
+
+        const pushHistory = useCallback(() => {
+          const canvas = drawCanvasRef.current;
+          const ctx = ctxRef.current;
+          if (!canvas || !ctx || canvas.width === 0 || canvas.height === 0) return;
+
+          const snap = ctx.getImageData(0, 0, canvas.width, canvas.height);
+          const next = historyRef.current.slice(0, historyIdxRef.current + 1);
+          next.push(snap);
+          if (next.length > MAX_HISTORY) {
+            next.shift();
+          }
+          historyRef.current = next;
+          historyIdxRef.current = next.length - 1;
+          syncHistoryFlags();
+        }, [syncHistoryFlags]);
+
+        const getDpr = () => Math.max(window.devicePixelRatio || 1, 1);
+
+        const drawBgImage = useCallback((fitMode = settings.bgFitMode) => {
+          const img = bgImageRef.current;
+          const ctx = bgCtxRef.current;
+          const canvas = bgCanvasRef.current;
+          if (!ctx || !canvas) return;
+
+          const viewW = canvas.clientWidth;
+          const viewH = canvas.clientHeight;
+          ctx.clearRect(0, 0, viewW, viewH);
+          ctx.fillStyle = "#ffffff";
+          ctx.fillRect(0, 0, viewW, viewH);
+
+          if (!img) return;
+
+          const imgW = img.naturalWidth;
+          const imgH = img.naturalHeight;
+          const viewRatio = viewW / viewH;
+          const imgRatio = imgW / imgH;
+
+          let drawW, drawH;
+          if (fitMode === "contain") {
+            if (imgRatio > viewRatio) {
+              drawW = viewW;
+              drawH = drawW / imgRatio;
+            } else {
+              drawH = viewH;
+              drawW = imgRatio * drawH;
+            }
+          } else {
+            // Default "cover" (same as original app)
+            if (imgRatio > viewRatio) {
+              drawH = viewH;
+              drawW = imgRatio * drawH;
+            } else {
+              drawW = viewW;
+              drawH = drawW / imgRatio;
+            }
+          }
+          const dx = (viewW - drawW) / 2;
+          const dy = (viewH - drawH) / 2;
+          ctx.drawImage(img, dx, dy, drawW, drawH);
+        }, [settings.bgFitMode]);
+
+        const sizeStage = useCallback(() => {
+          const dpr = getDpr();
+          const w = window.innerWidth;
+          const h = window.innerHeight;
+
+          // Preserve existing drawing content across resize/orientation change
+          let savedDraw = null;
+          const drawCanvas = drawCanvasRef.current;
+          if (drawCanvas && drawCanvas.width > 0 && drawCanvas.height > 0) {
+            savedDraw = document.createElement("canvas");
+            savedDraw.width = drawCanvas.width;
+            savedDraw.height = drawCanvas.height;
+            savedDraw.getContext("2d").drawImage(drawCanvas, 0, 0);
+          }
+
+          for (const canvas of [bgCanvasRef.current, drawCanvasRef.current, strokeCanvasRef.current]) {
+            if (!canvas) continue;
+            canvas.style.width = w + "px";
+            canvas.style.height = h + "px";
+            canvas.width = Math.floor(w * dpr);
+            canvas.height = Math.floor(h * dpr);
+            const ctx = canvas.getContext("2d");
+            ctx.setTransform(1, 0, 0, 1, 0, 0);
+            ctx.scale(dpr, dpr);
+            ctx.lineCap = "round";
+            ctx.lineJoin = "round";
+          }
+
+          bgCtxRef.current = bgCanvasRef.current.getContext("2d");
+          ctxRef.current = drawCanvasRef.current.getContext("2d");
+          strokeCtxRef.current = strokeCanvasRef.current.getContext("2d");
+
+          if (savedDraw) {
+            ctxRef.current.drawImage(savedDraw, 0, 0, w, h);
+          }
+
+          drawBgImage();
+
+          if (historyRef.current.length === 0) {
+            pushHistory();
+          }
+        }, [drawBgImage, pushHistory]);
+
+        useEffect(() => {
+          drawBgImage(settings.bgFitMode);
+        }, [settings.bgFitMode, drawBgImage]);
+
+        const loadPhoto = useCallback((file) => {
+          const reader = new FileReader();
+          reader.onload = () => {
+            const img = new Image();
+            img.onload = () => {
+              bgImageRef.current = img;
+              setHasBgPhoto(true);
+              drawBgImage();
+              showToast("Photo background set");
+            };
+            img.src = reader.result;
+          };
+          reader.readAsDataURL(file);
+        }, [drawBgImage, showToast]);
+
+        useEffect(() => {
+          sizeStage();
+          window.addEventListener("resize", sizeStage);
+
+          const picker = document.getElementById("photoPicker");
+          const onChange = (e) => {
+            const f = e.target.files && e.target.files[0];
+            if (f) loadPhoto(f);
+            e.target.value = "";
+          };
+          picker.addEventListener("change", onChange);
+
+          return () => {
+            window.removeEventListener("resize", sizeStage);
+            picker.removeEventListener("change", onChange);
+          };
+        }, [sizeStage, loadPhoto]);
+
+        // Roving-tabindex fallback for toolbars when native focusgroup is unsupported
+        useEffect(() => {
+          if ("focusGroup" in HTMLElement.prototype) return;
+          const cleanups = [];
+          for (const bar of [historyBarRef.current, dockBarRef.current]) {
+            if (!bar) continue;
+            const getItems = () => Array.from(bar.querySelectorAll("button"));
+            const items = getItems();
+            items.forEach((b, i) => (b.tabIndex = i === 0 ? 0 : -1));
+
+            const onFocusIn = ({ target }) => {
+              const cur = getItems();
+              if (cur.includes(target)) {
+                cur.forEach((b) => (b.tabIndex = b === target ? 0 : -1));
+              }
+            };
+            const onKeyDown = (e) => {
+              const cur = getItems();
+              const idx = cur.indexOf(document.activeElement);
+              if (idx === -1) return;
+              const rtl = getComputedStyle(bar).direction === "rtl";
+              let delta = 0;
+              if (e.key === "ArrowRight") delta = rtl ? -1 : 1;
+              else if (e.key === "ArrowLeft") delta = rtl ? 1 : -1;
+              else if (e.key === "Home") {
+                e.preventDefault();
+                cur[0]?.focus();
+                return;
+              } else if (e.key === "End") {
+                e.preventDefault();
+                cur[cur.length - 1]?.focus();
+                return;
+              } else return;
+
+              e.preventDefault();
+              const next = (idx + delta + cur.length) % cur.length;
+              cur[next]?.focus();
+            };
+
+            bar.addEventListener("focusin", onFocusIn);
+            bar.addEventListener("keydown", onKeyDown);
+            cleanups.push(() => {
+              bar.removeEventListener("focusin", onFocusIn);
+              bar.removeEventListener("keydown", onKeyDown);
+            });
+          }
+          return () => cleanups.forEach((fn) => fn());
+        }, [dockMinimized]);
+
+        // Light-dismiss fallback for <dialog closedby="any"> when unsupported (Safari)
+        useEffect(() => {
+          const dialog = settingsDialogRef.current;
+          if (!dialog || "closedBy" in HTMLDialogElement.prototype) return;
+          const outside = (e) => {
+            const r = dialog.getBoundingClientRect();
+            return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+          };
+          let pressedOutside = false;
+          const onDown = (e) => { pressedOutside = outside(e); };
+          const onUp = (e) => { if (pressedOutside && outside(e)) dialog.close(); };
+          dialog.addEventListener("pointerdown", onDown);
+          dialog.addEventListener("pointerup", onUp);
+          return () => {
+            dialog.removeEventListener("pointerdown", onDown);
+            dialog.removeEventListener("pointerup", onUp);
+          };
+        }, []);
+
+        // Sync custom range slider CSS variables
+        const syncSliderStyle = (el) => {
+          if (!el) return;
+          el.style.setProperty("--attr-min", el.min || 0);
+          el.style.setProperty("--attr-max", el.max || 100);
+          el.style.setProperty("--control-value", el.value);
+        };
+
+        // ------ Motion / Shake-to-clear ------
+        const needsMotionPermission = () =>
+          typeof DeviceMotionEvent !== "undefined" &&
+          typeof DeviceMotionEvent.requestPermission === "function";
+
+        useEffect(() => {
+          if (!needsMotionPermission()) {
+            setMotionStatus("auto");
+          }
+        }, []);
+
+        const requestMotionPermission = async () => {
+          if (!needsMotionPermission()) {
+            setMotionStatus("auto");
+            setSettings((s) => ({ ...s, shakeEnabled: true }));
+            return;
+          }
+          try {
+            const res = await DeviceMotionEvent.requestPermission();
+            const granted = res === "granted";
+            setMotionStatus(granted ? "granted" : "denied");
+            setSettings((s) => ({ ...s, shakeEnabled: granted }));
+            showToast(granted ? "Shake to clear enabled" : "Motion access denied");
+          } catch {
+            setMotionStatus("denied");
+            setSettings((s) => ({ ...s, shakeEnabled: false }));
+          }
+        };
+
+        const clearInk = useCallback((recordUndo = true) => {
+          const ctx = ctxRef.current;
+          const canvas = drawCanvasRef.current;
+          if (!ctx || !canvas) return;
+          ctx.clearRect(0, 0, canvas.clientWidth, canvas.clientHeight);
+          if (recordUndo) pushHistory();
+          showToast("Canvas cleared");
+        }, [pushHistory, showToast]);
+
+        useEffect(() => {
+          if (!settings.shakeEnabled) return;
+          if (needsMotionPermission() && motionStatus !== "granted") return;
+
+          const onDeviceMotion = (e) => {
+            if (!e.accelerationIncludingGravity) return;
+            const { x = 0, y = 0, z = 0 } = e.accelerationIncludingGravity;
+            const magnitude = Math.sqrt(x * x + y * y + z * z);
+            const now = Date.now();
+            const COOLDOWN = 1200;
+            if (magnitude > settings.shakeThreshold && now - lastShakeRef.current > COOLDOWN) {
+              lastShakeRef.current = now;
+              clearInk(true);
+              if (navigator.vibrate) navigator.vibrate(70);
+            }
+          };
+
+          window.addEventListener("devicemotion", onDeviceMotion, { passive: true });
+          return () => window.removeEventListener("devicemotion", onDeviceMotion);
+        }, [settings.shakeEnabled, settings.shakeThreshold, motionStatus, clearInk]);
+
+        // ------ Undo / Redo ------
+        const handleUndo = () => {
+          if (historyIdxRef.current <= 0) return;
+          historyIdxRef.current -= 1;
+          const snap = historyRef.current[historyIdxRef.current];
+          if (snap && ctxRef.current) {
+            ctxRef.current.putImageData(snap, 0, 0);
+          }
+          syncHistoryFlags();
+          setStatusMsg("Undid last stroke");
+        };
+
+        const handleRedo = () => {
+          if (historyIdxRef.current >= historyRef.current.length - 1) return;
+          historyIdxRef.current += 1;
+          const snap = historyRef.current[historyIdxRef.current];
+          if (snap && ctxRef.current) {
+            ctxRef.current.putImageData(snap, 0, 0);
+          }
+          syncHistoryFlags();
+          setStatusMsg("Redid stroke");
+        };
+
+        // ------ Drawing (Pointer Events: Touch + Apple Pencil + Mouse) ------
+        const getPointerPos = (e) => {
+          const rect = drawCanvasRef.current.getBoundingClientRect();
+          return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+        };
+
+        const closeAllPopovers = () => {
+          for (const ref of [colorPopoverRef, sizePopoverRef, plusPopoverRef]) {
+            const el = ref.current;
+            if (el && el.matches && el.matches(":popover-open")) {
+              try { el.hidePopover(); } catch {}
+            }
+          }
+        };
+
+        const onCanvasPointerDown = (e) => {
+          if (e.button !== 0 && e.pointerType === "mouse") return;
+          e.preventDefault();
+          closeAllPopovers();
+
+          const canvas = drawCanvasRef.current;
+          try { canvas.setPointerCapture(e.pointerId); } catch {}
+          activePointerIdRef.current = e.pointerId;
+
+          const pt = getPointerPos(e);
+          drawingRef.current = true;
+          setIsDrawing(true);
+          lastPointRef.current = pt;
+          lastMidRef.current = pt;
+
+          const isMarker = activeTool === "marker";
+          const targetCtx = isMarker ? strokeCtxRef.current : ctxRef.current;
+
+          if (isMarker) {
+            targetCtx.clearRect(0, 0, canvas.clientWidth, canvas.clientHeight);
+            targetCtx.globalCompositeOperation = "source-over";
+            targetCtx.globalAlpha = 1;
+            targetCtx.strokeStyle = brushColor;
+            targetCtx.lineCap = "square";
+          } else if (activeTool === "eraser") {
+            targetCtx.globalCompositeOperation = "destination-out";
+            targetCtx.globalAlpha = 1;
+            targetCtx.strokeStyle = "rgba(0,0,0,1)";
+            targetCtx.lineCap = "round";
+          } else {
+            targetCtx.globalCompositeOperation = "source-over";
+            targetCtx.globalAlpha = currentToolMeta.alpha;
+            targetCtx.strokeStyle = brushColor;
+            targetCtx.lineCap = "round";
+          }
+
+          targetCtx.lineJoin = "round";
+          targetCtx.lineWidth = currentSize;
+
+          // Draw an initial dot so single taps produce crisp ink
+          targetCtx.beginPath();
+          targetCtx.moveTo(pt.x, pt.y);
+          targetCtx.lineTo(pt.x + 0.01, pt.y + 0.01);
+          targetCtx.stroke();
+        };
+
+        const onCanvasPointerMove = (e) => {
+          if (!drawingRef.current || e.pointerId !== activePointerIdRef.current) return;
+          e.preventDefault();
+
+          const pt = getPointerPos(e);
+          const lp = lastPointRef.current;
+          const lm = lastMidRef.current;
+          const mid = { x: (lp.x + pt.x) / 2, y: (lp.y + pt.y) / 2 };
+
+          const isMarker = activeTool === "marker";
+          const targetCtx = isMarker ? strokeCtxRef.current : ctxRef.current;
+
+          targetCtx.beginPath();
+          targetCtx.moveTo(lm.x, lm.y);
+          targetCtx.quadraticCurveTo(lp.x, lp.y, mid.x, mid.y);
+          targetCtx.stroke();
+
+          lastPointRef.current = pt;
+          lastMidRef.current = mid;
+        };
+
+        const finishStroke = (e) => {
+          if (!drawingRef.current || e.pointerId !== activePointerIdRef.current) return;
+          e.preventDefault();
+          drawingRef.current = false;
+          activePointerIdRef.current = null;
+          setIsDrawing(false);
+
+          const canvas = drawCanvasRef.current;
+          try { canvas.releasePointerCapture(e.pointerId); } catch {}
+
+          if (activeTool === "marker") {
+            const mainCtx = ctxRef.current;
+            const sCanvas = strokeCanvasRef.current;
+            const sCtx = strokeCtxRef.current;
+            mainCtx.save();
+            mainCtx.globalCompositeOperation = "source-over";
+            mainCtx.globalAlpha = currentToolMeta.alpha;
+            mainCtx.drawImage(sCanvas, 0, 0, canvas.clientWidth, canvas.clientHeight);
+            mainCtx.restore();
+            sCtx.clearRect(0, 0, canvas.clientWidth, canvas.clientHeight);
+          }
+
+          ctxRef.current.globalAlpha = 1;
+          ctxRef.current.globalCompositeOperation = "source-over";
+          pushHistory();
+        };
+
+        // ------ Save Image ------
+        const saveImage = useCallback(() => {
+          const dpr = getDpr();
+          const wCss = window.innerWidth;
+          const hCss = window.innerHeight;
+
+          const tmp = document.createElement("canvas");
+          tmp.width = Math.floor(wCss * dpr);
+          tmp.height = Math.floor(hCss * dpr);
+          const tctx = tmp.getContext("2d");
+          tctx.scale(dpr, dpr);
+
+          // Copy background canvas (includes white fill or fitted photo)
+          tctx.drawImage(bgCanvasRef.current, 0, 0, wCss, hCss);
+          // Copy ink canvas
+          tctx.drawImage(drawCanvasRef.current, 0, 0, wCss, hCss);
+
+          const url = tmp.toDataURL("image/png");
+          const a = document.createElement("a");
+          a.href = url;
+          a.download = "canvas.png";
+          a.click();
+          showToast("Saved canvas.png");
+        }, [showToast]);
+
+        // ------ Photo Picker & Background Removal ------
+        const triggerPhotoPicker = () => {
+          closeAllPopovers();
+          const picker = document.getElementById("photoPicker");
+          if (!picker) return;
+          if (typeof picker.showPicker === "function") {
+            try { picker.showPicker(); return; } catch {}
+          }
+          picker.click();
+        };
+
+        const clearBgPhoto = () => {
+          closeAllPopovers();
+          bgImageRef.current = null;
+          setHasBgPhoto(false);
+          drawBgImage();
+          showToast("Background photo removed");
+        };
+
+        // ------ Tool selection (tap active tool again to open Size popover) ------
+        const onToolSelect = (toolId) => {
+          if (toolId === "eraser" && settings.doubleTapEraserPhoto) {
+            const now = Date.now();
+            if (now - lastEraserTapRef.current < 320) {
+              lastEraserTapRef.current = 0;
+              triggerPhotoPicker();
+              if (navigator.vibrate) navigator.vibrate(30);
+              return;
+            }
+            lastEraserTapRef.current = now;
+          }
+
+          if (activeTool === toolId) {
+            const pop = sizePopoverRef.current;
+            if (pop && typeof pop.togglePopover === "function") {
+              try { pop.togglePopover(); } catch {}
+            }
+          } else {
+            setActiveTool(toolId);
+          }
+        };
+
+        // ------ Triple-Tap Blue Checkmark (✓) for Hidden Settings ------
+        const openHiddenSettings = () => {
+          closeAllPopovers();
+          const dialog = settingsDialogRef.current;
+          if (dialog && !dialog.open) {
+            dialog.showModal();
+          }
+        };
+
+        const onDoneTap = () => {
+          const now = Date.now();
+          const recent = doneTapTimesRef.current.filter((t) => now - t < 550);
+          recent.push(now);
+          doneTapTimesRef.current = recent;
+
+          if (doneSingleTimerRef.current) {
+            clearTimeout(doneSingleTimerRef.current);
+            doneSingleTimerRef.current = null;
+          }
+
+          if (recent.length >= 3) {
+            doneTapTimesRef.current = [];
+            if (navigator.vibrate) navigator.vibrate(25);
+            openHiddenSettings();
+            return;
+          }
+
+          doneSingleTimerRef.current = setTimeout(() => {
+            doneTapTimesRef.current = [];
+            if (settings.doneAction === "save") {
+              saveImage();
+            } else if (settings.doneAction === "save_clear") {
+              saveImage();
+              clearInk(true);
+            }
+          }, 270);
+        };
+
+        return (
+          <div className="stage">
+            <canvas id="bgCanvas" ref={bgCanvasRef}></canvas>
+            <canvas
+              id="drawCanvas"
+              ref={drawCanvasRef}
+              onPointerDown={onCanvasPointerDown}
+              onPointerMove={onCanvasPointerMove}
+              onPointerUp={finishStroke}
+              onPointerCancel={finishStroke}
+            ></canvas>
+            <canvas
+              id="strokeCanvas"
+              ref={strokeCanvasRef}
+              style={{ opacity: activeTool === "marker" ? currentToolMeta.alpha : 1 }}
+            ></canvas>
+
+            {/* Live region outside toolbars for assistive status announcements */}
+            <p role="status" className="sr-only" aria-live="polite">{statusMsg}</p>
+
+            {toastMsg && <div className="toast" aria-hidden="true">{toastMsg}</div>}
+
+            {/* Floating HUD Overlay */}
+            <div
+              className={`hud-layer ${isDrawing ? "is-drawing" : ""} ${
+                settings.fadeControlsWhileDrawing ? "fade-while-drawing" : ""
+              }`}
+            >
+              {/* Top-Left Blue Done Button (Single tap = configured action, Triple tap = Hidden Settings) */}
+              <button
+                type="button"
+                className="done-btn hud-control"
+                onClick={onDoneTap}
+                aria-label="Done"
+                title="Done"
+              >
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <polyline points="20 6 9 17 4 12" />
+                </svg>
+              </button>
+
+              {/* Top-Right History & Clear Controls */}
+              <div
+                ref={historyBarRef}
+                role="toolbar"
+                focusgroup="toolbar wrap"
+                aria-label="Canvas actions"
+                aria-controls="drawCanvas"
+                className="top-right-bar hud-control"
+              >
+                <div role="group" aria-label="History" className="history-group glass-pill">
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    onClick={() => { if (canUndo) handleUndo(); }}
+                    aria-disabled={!canUndo}
+                    aria-label="Undo"
+                    title="Undo"
+                  >
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M9 14L4 9l5-5" />
+                      <path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11" />
+                    </svg>
+                  </button>
+
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    onClick={() => { if (canRedo) handleRedo(); }}
+                    aria-disabled={!canRedo}
+                    aria-label="Redo"
+                    title="Redo"
+                  >
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M15 14l5-5-5-5" />
+                      <path d="M20 9H9.5A5.5 5.5 0 0 0 4 14.5A5.5 5.5 0 0 0 9.5 20H13" />
+                    </svg>
+                  </button>
+                </div>
+
+                <span role="separator" aria-orientation="vertical" className="sr-only"></span>
+
+                <button
+                  type="button"
+                  className="clear-btn glass-pill"
+                  onClick={() => clearInk(true)}
+                  aria-label="Clear canvas"
+                  title="Clear canvas"
+                >
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" aria-hidden="true">
+                    <line x1="18" y1="6" x2="6" y2="18" />
+                    <line x1="6" y1="6" x2="18" y2="18" />
+                  </svg>
+                </button>
+              </div>
+
+              {/* Bottom-Center Floating Tool Dock */}
+              <div className="dock-wrap hud-control">
+                {dockMinimized ? (
+                  <button
+                    type="button"
+                    className="dock-minimized-btn glass-pill"
+                    onClick={() => setDockMinimized(false)}
+                    aria-label="Show drawing tools"
+                    title="Show drawing tools"
+                  >
+                    <span
+                      className="dock-minimized-dot"
+                      style={{ background: activeTool === "eraser" ? "#f6b2ac" : brushColor }}
+                    ></span>
+                    <span>Tools</span>
+                  </button>
+                ) : (
+                  <div className="tool-dock" id="size-anchor">
+                    <button
+                      type="button"
+                      className="dock-grabber"
+                      onClick={() => setDockMinimized(true)}
+                      aria-label="Minimize drawing tools"
+                      title="Minimize tools"
+                    >
+                      <span className="dock-grabber-bar" aria-hidden="true"></span>
+                    </button>
+
+                    <div
+                      ref={dockBarRef}
+                      role="toolbar"
+                      focusgroup="toolbar wrap"
+                      aria-label="Drawing tools"
+                      aria-controls="drawCanvas"
+                      className="dock-row"
+                    >
+                      <div role="group" aria-label="Brushes" className="tools-group">
+                        {TOOLS.map((tool) => (
+                          <button
+                            key={tool.id}
+                            type="button"
+                            className="tool-btn"
+                            aria-pressed={activeTool === tool.id}
+                            aria-label={tool.label}
+                            title={`${tool.label} (tap again for size)`}
+                            onClick={() => onToolSelect(tool.id)}
+                          >
+                            <ToolIllustration id={tool.id} color={brushColor} />
+                          </button>
+                        ))}
+                      </div>
+
+                      <div role="group" aria-label="Color and more" className="dock-actions">
+                        <button
+                          id="color-trigger"
+                          type="button"
+                          className="color-btn"
+                          popovertarget="color-popover"
+                          aria-label="Pick color"
+                          title="Color"
+                        >
+                          <span
+                            className="color-btn-inner"
+                            style={{ backgroundColor: brushColor }}
+                          ></span>
+                        </button>
+
+                        <button
+                          id="plus-trigger"
+                          type="button"
+                          className="plus-btn"
+                          popovertarget="plus-popover"
+                          aria-label="More options"
+                          title="Add photo or export"
+                        >
+                          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true">
+                            <line x1="12" y1="5" x2="12" y2="19" />
+                            <line x1="5" y1="12" x2="19" y2="12" />
+                          </svg>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Color Picker Popover */}
+            <div
+              id="color-popover"
+              ref={colorPopoverRef}
+              popover="auto"
+              className="anchored-popover"
+              aria-label="Color palette"
+            >
+              <div className="popover-title">
+                <span>Color</span>
+                <span>{brushColor.toUpperCase()}</span>
+              </div>
+              <div className="swatch-grid">
+                {COLORS.map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    className="swatch-btn"
+                    style={{ backgroundColor: c }}
+                    aria-pressed={brushColor.toLowerCase() === c.toLowerCase()}
+                    aria-label={`Color ${c}`}
+                    onClick={() => {
+                      setBrushColor(c);
+                      if (activeTool === "eraser") setActiveTool("pen");
+                      try { colorPopoverRef.current?.hidePopover(); } catch {}
+                    }}
+                  ></button>
+                ))}
+                <label className="custom-color-label" title="Custom color" aria-label="Custom color">
+                  <input
+                    type="color"
+                    value={brushColor}
+                    onChange={(e) => {
+                      setBrushColor(e.target.value);
+                      if (activeTool === "eraser") setActiveTool("pen");
+                    }}
+                  />
+                </label>
+              </div>
+            </div>
+
+            {/* Brush Size Popover (opens when tapping active tool) */}
+            <div
+              id="size-popover"
+              ref={sizePopoverRef}
+              popover="auto"
+              className="anchored-popover"
+              aria-label="Stroke size"
+            >
+              <div className="popover-title">
+                <span>{currentToolMeta.label} Size</span>
+                <span>{currentSize} px</span>
+              </div>
+              <div className="size-dots">
+                {SIZE_PRESETS.filter((s) => s >= currentToolMeta.min && s <= currentToolMeta.max).map((s) => (
+                  <button
+                    key={s}
+                    type="button"
+                    className="size-dot-btn"
+                    aria-pressed={Math.round(currentSize) === s}
+                    aria-label={`Size ${s} pixels`}
+                    onClick={() => setToolSizes((prev) => ({ ...prev, [activeTool]: s }))}
+                  >
+                    <span
+                      className="size-dot-circle"
+                      style={{
+                        width: Math.min(26, Math.max(4, s * 0.72)) + "px",
+                        height: Math.min(26, Math.max(4, s * 0.72)) + "px",
+                        background: activeTool === "eraser" ? "#f09992" : brushColor,
+                      }}
+                    ></span>
+                  </button>
+                ))}
+              </div>
+              <label className="sr-only" htmlFor="brush-size-slider">Brush size</label>
+              <input
+                id="brush-size-slider"
+                type="range"
+                className="apple-slider"
+                min={currentToolMeta.min}
+                max={currentToolMeta.max}
+                value={currentSize}
+                ref={(el) => syncSliderStyle(el)}
+                onChange={(e) => {
+                  syncSliderStyle(e.target);
+                  const val = parseInt(e.target.value, 10);
+                  setToolSizes((prev) => ({ ...prev, [activeTool]: val }));
+                }}
+              />
+            </div>
+
+            {/* Plus (+) Actions Popover */}
+            <div
+              id="plus-popover"
+              ref={plusPopoverRef}
+              popover="auto"
+              className="anchored-popover"
+              aria-label="Canvas options"
+            >
+              <div className="menu-list">
+                <button type="button" className="menu-item" onClick={triggerPhotoPicker}>
+                  <span>Upload Background Photo</span>
+                </button>
+                <button
+                  type="button"
+                  className="menu-item danger"
+                  aria-disabled={!hasBgPhoto}
+                  onClick={() => { if (hasBgPhoto) clearBgPhoto(); }}
+                >
+                  <span>Remove Background Photo</span>
+                </button>
+                <button
+                  type="button"
+                  className="menu-item"
+                  onClick={() => { closeAllPopovers(); saveImage(); }}
+                >
+                  <span>Save Drawing (PNG)</span>
+                </button>
+                <button
+                  type="button"
+                  className="menu-item"
+                  onClick={() => { closeAllPopovers(); setDockMinimized(true); }}
+                >
+                  <span>Minimize Toolbar</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Hidden Settings Modal Dialog (Triple-tap top-left Done button) */}
+            <dialog
+              id="settings-dialog"
+              ref={settingsDialogRef}
+              closedby="any"
+              aria-labelledby="settings-title"
+            >
+              <div className="settings-header">
+                <h1 id="settings-title">Settings</h1>
+                <form method="dialog">
+                  <button type="submit" className="settings-close-btn" autofocus>
+                    Done
+                  </button>
+                </form>
+              </div>
+
+              <div className="settings-body">
+                <div>
+                  <div className="settings-group-title">Background Photo</div>
+                  <div className="settings-card">
+                    <div className="settings-btn-row">
+                      <button
+                        type="button"
+                        className="settings-pill-btn primary"
+                        onClick={triggerPhotoPicker}
+                      >
+                        Upload Photo
+                      </button>
+                      <button
+                        type="button"
+                        className="settings-pill-btn danger"
+                        disabled={!hasBgPhoto}
+                        onClick={clearBgPhoto}
+                      >
+                        Remove Photo
+                      </button>
+                    </div>
+                    <div className="settings-row">
+                      <label htmlFor="bg-fit-select">Photo Sizing</label>
+                      <select
+                        id="bg-fit-select"
+                        className="settings-select"
+                        value={settings.bgFitMode}
+                        onChange={(e) => setSettings((s) => ({ ...s, bgFitMode: e.target.value }))}
+                      >
+                        <option value="cover">Fill Screen (Cover)</option>
+                        <option value="contain">Fit Whole Photo</option>
+                      </select>
+                    </div>
+                    <label className="settings-row">
+                      <span>Double-tap Eraser uploads photo</span>
+                      <input
+                        type="checkbox"
+                        switch=""
+                        checked={settings.doubleTapEraserPhoto}
+                        onChange={(e) =>
+                          setSettings((s) => ({ ...s, doubleTapEraserPhoto: e.target.checked }))
+                        }
+                      />
+                    </label>
+                  </div>
+                </div>
+
+                <div>
+                  <div className="settings-group-title">Shake to Clear</div>
+                  <div className="settings-card">
+                    <label className="settings-row">
+                      <span>Enable Shake to Clear</span>
+                      <input
+                        type="checkbox"
+                        switch=""
+                        checked={settings.shakeEnabled}
+                        onChange={(e) =>
+                          setSettings((s) => ({ ...s, shakeEnabled: e.target.checked }))
+                        }
+                      />
+                    </label>
+
+                    <div className="settings-row-stack">
+                      <div style={{ display: "flex", justifyContent: "space-between", fontSize: "14px" }}>
+                        <label htmlFor="shake-threshold">Shake Threshold</label>
+                        <span>{settings.shakeThreshold}</span>
+                      </div>
+                      <input
+                        id="shake-threshold"
+                        type="range"
+                        className="apple-slider"
+                        min="14"
+                        max="36"
+                        value={settings.shakeThreshold}
+                        ref={(el) => syncSliderStyle(el)}
+                        onChange={(e) => {
+                          syncSliderStyle(e.target);
+                          setSettings((s) => ({
+                            ...s,
+                            shakeThreshold: parseInt(e.target.value, 10),
+                          }));
+                        }}
+                      />
+                      <span className="settings-sub">
+                        Lower values clear more easily; higher values require a firmer shake.
+                      </span>
+                    </div>
+
+                    {needsMotionPermission() && (
+                      <div className="settings-row-stack">
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "10px" }}>
+                          <span style={{ fontSize: "14px" }}>
+                            iOS Motion Access:{" "}
+                            <strong>
+                              {motionStatus === "granted"
+                                ? "Granted"
+                                : motionStatus === "denied"
+                                ? "Denied"
+                                : "Not Requested"}
+                            </strong>
+                          </span>
+                          <button
+                            type="button"
+                            className="settings-pill-btn primary"
+                            onClick={requestMotionPermission}
+                          >
+                            Enable Motion
+                          </button>
+                        </div>
+                        {motionStatus === "denied" && (
+                          <span className="settings-sub">
+                            If denied, tap aA → Website Settings → enable Motion &amp; Orientation Access.
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div>
+                  <div className="settings-group-title">Controls &amp; Drawing</div>
+                  <div className="settings-card">
+                    <div className="settings-row">
+                      <label htmlFor="done-action-select">Top-Left ✓ Single Tap</label>
+                      <select
+                        id="done-action-select"
+                        className="settings-select"
+                        value={settings.doneAction}
+                        onChange={(e) => setSettings((s) => ({ ...s, doneAction: e.target.value }))}
+                      >
+                        <option value="save">Save PNG</option>
+                        <option value="save_clear">Save &amp; Clear</option>
+                        <option value="none">Do Nothing (Triple-tap only)</option>
+                      </select>
+                    </div>
+                    <label className="settings-row">
+                      <span>Fade controls while drawing</span>
+                      <input
+                        type="checkbox"
+                        switch=""
+                        checked={settings.fadeControlsWhileDrawing}
+                        onChange={(e) =>
+                          setSettings((s) => ({ ...s, fadeControlsWhileDrawing: e.target.checked }))
+                        }
+                      />
+                    </label>
+                    <div className="settings-row-stack">
+                      <span className="settings-sub">
+                        Tip: Triple-tap the top-left blue ✓ button anytime to open this hidden menu.
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </dialog>
+          </div>
+        );
+      }
+
+      ReactDOM.createRoot(document.getElementById("root")).render(<CanvasPaintApp />);
+    </script>
+
+    <!-- Register the service worker (RELATIVE PATH) -->
+    <script>
+      if ("serviceWorker" in navigator) {
+        window.addEventListener("load", () => {
+          navigator.serviceWorker
+            .register("./sw.js", { scope: "./" })
+            .catch((err) => console.warn("SW registration failed:", err));
+        });
+      }
+    </script>
+  </body>
+</html>

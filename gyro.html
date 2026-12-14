@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Motion & Gyroscope Test</title>
+  <style>
+    body {
+      font-family: sans-serif;
+      padding: 1em;
+      background: #f5f5f5;
+    }
+    #data {
+      margin-top: 1em;
+      padding: 1em;
+      background: #fff;
+      border: 1px solid #ccc;
+      border-radius: 8px;
+      line-height: 1.5;
+    }
+  </style>
+</head>
+<body>
+  <h2>Motion & Gyroscope Test</h2>
+  <button id="start">Start sensors</button>
+
+  <div id="data">
+    <div><strong>Acceleration:</strong> <span id="acc"></span></div>
+    <div><strong>Acceleration+G:</strong> <span id="accg"></span></div>
+    <div><strong>Gyroscope:</strong> <span id="gyro"></span></div>
+    <div><strong>Orientation:</strong> <span id="orient"></span></div>
+  </div>
+
+  <script>
+    const accEl = document.getElementById('acc');
+    const accgEl = document.getElementById('accg');
+    const gyroEl = document.getElementById('gyro');
+    const orientEl = document.getElementById('orient');
+
+    function onMotion(e) {
+      const a = e.acceleration;
+      const ag = e.accelerationIncludingGravity;
+      const r = e.rotationRate;
+      accEl.textContent  = a ? `${a.x?.toFixed(2)}, ${a.y?.toFixed(2)}, ${a.z?.toFixed(2)}` : 'n/a';
+      accgEl.textContent = ag ? `${ag.x?.toFixed(2)}, ${ag.y?.toFixed(2)}, ${ag.z?.toFixed(2)}` : 'n/a';
+      gyroEl.textContent = r ? `${r.alpha?.toFixed(2)}, ${r.beta?.toFixed(2)}, ${r.gamma?.toFixed(2)}` : 'n/a';
+    }
+
+    function onOrientation(e) {
+      orientEl.textContent = `${e.alpha?.toFixed(2)}, ${e.beta?.toFixed(2)}, ${e.gamma?.toFixed(2)}`;
+    }
+
+    let running = false;
+    document.getElementById('start').addEventListener('click', async (ev) => {
+      ev.preventDefault();
+      // iOS permission request
+      if (typeof DeviceMotionEvent !== 'undefined' &&
+          typeof DeviceMotionEvent.requestPermission === 'function') {
+        try { await DeviceMotionEvent.requestPermission(); } catch {}
+      }
+
+      if (!running) {
+        window.addEventListener('devicemotion', onMotion);
+        window.addEventListener('deviceorientation', onOrientation);
+        ev.target.textContent = 'Stop sensors';
+      } else {
+        window.removeEventListener('devicemotion', onMotion);
+        window.removeEventListener('deviceorientation', onOrientation);
+        ev.target.textContent = 'Start sensors';
+      }
+      running = !running;
+    });
+  </script>
+</body>
+</html>
